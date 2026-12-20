@@ -106,11 +106,17 @@ Quicken for Windows `.QDF` files in the current (v6) format, as used by Quicken 
 Quicken Classic versions current at the time of publication. Both password-protected and
 non-password files are supported.
 
+If your file is from a version **older than Quicken 2010**, this tool cannot read it directly.
+First open it in the free Quicken 2013 to convert it to the current format, then run this tool on
+the converted file:
+**https://www.quicken.com/support/how-and-when-use-intermediate-version-convert-older-versions-quicken**
+
 ## Troubleshooting
 
 - **"Missing required package 'pycryptodome' / 'olefile'"** — run the installer from step 3 (`install-requirements.cmd` on Windows, `install-requirements.sh` on macOS/Linux).
-- **"This does not look like a Quicken v6 QDF file"** — the file may be a much older Quicken format,
-  or not a `.QDF` at all.
+- **"This does not look like a Quicken v6 QDF file"** — the file may be from a version older than
+  Quicken 2010, or not a `.QDF` at all. For pre-2010 files, first convert the file using the free
+  Quicken 2013 (link under **Supported files** above), then run this tool on the converted file.
 - **Wrong password** — you get three tries; the password is the one you set in Quicken under
   *File → Set Password for this data file*.
 - **0 transactions exported** — the file genuinely has no register transactions (for example a
