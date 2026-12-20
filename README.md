@@ -100,6 +100,10 @@ exports identify securities by name and include the action, quantity, price, and
 `.qif` or `.csv` file for investment accounts.** (Bank, cash, credit-card, asset, and liability
 accounts get `.qif`, `.ofx`, and `.csv`.)
 
+Stock-split quantities are written the way Quicken does (the split ratio times ten, so a 5-for-4
+split appears as `12.5`). To instead write the plain ratio as the QIF spec describes, pass
+`--qif-spec-splits`.
+
 ## Supported files
 
 Quicken for Windows `.QDF` files in the current (v6) format, as used by Quicken 2010 through the

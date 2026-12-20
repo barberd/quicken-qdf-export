@@ -276,6 +276,10 @@ _INV_ACTIONS = {
     0x2C: ("ContribX", "BANK"), 0x2D: ("WithdrwX", "BANK"),
 }
 
+# StkSplit quantity: Quicken writes the split ratio times ten (a 5-for-4 split = 1.25 -> 12.5).
+# True = match Quicken (default); False = write the plain ratio, as the QIF spec describes.
+SPLIT_RATIO_X10 = True
+
 # Investment actions whose QIF "T" amount comes from +0x93 (the trade/proceeds field) rather
 # than +0x24 (the register amount / carried basis). For these, +0x24 can hold a partial basis
 # while +0x93 is the actual cash value. T is always written as a positive number and omitted
@@ -446,7 +450,10 @@ def _qif_invest_block(out, q, aid, by_acct, secs, prices):
         if price is not None and price != 0:
             out.write(f"I{price:.6f}\n")
         if inv["shares"] is not None and inv["shares"] != 0:
-            out.write(f"Q{abs(inv['shares']):.6f}\n")
+            qty = abs(inv["shares"])
+            if act == 0x15 and SPLIT_RATIO_X10:   # StkSplit: Quicken writes the ratio x10
+                qty *= 10
+            out.write(f"Q{qty:.6f}\n")
         amt = _inv_txn_amount(p, act)
         if amt != 0:                       # omit the T line when the amount is zero
             out.write(f"T{amt/100:.2f}\n")
@@ -669,14 +676,19 @@ def convert(q, outdir):
 #  Main  (drag-and-drop friendly)
 # =====================================================================================
 def main():
-    if len(sys.argv) < 2:
+    global SPLIT_RATIO_X10
+    args = sys.argv[1:]
+    if "--qif-spec-splits" in args:          # write stock-split ratios per the QIF spec (plain ratio)
+        SPLIT_RATIO_X10 = False
+        args = [a for a in args if a != "--qif-spec-splits"]
+    if len(args) < 1:
         print("Quicken QDF exporter\n")
-        print("Usage:  python qdf_export.py  \"path\\to\\Your Data.QDF\"")
+        print("Usage:  python qdf_export.py  \"path\\to\\Your Data.QDF\"  [--qif-spec-splits]")
         print("   or:  drag a .QDF file onto this script.\n")
         input("Press Enter to close...")
         return
 
-    inpath = sys.argv[1]
+    inpath = args[0]
     if not os.path.isfile(inpath):
         print(f"File not found: {inpath}")
         input("Press Enter to close...")
