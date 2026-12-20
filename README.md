@@ -111,6 +111,10 @@ First open it in the free Quicken 2013 to convert it to the current format, then
 the converted file:
 **https://www.quicken.com/support/how-and-when-use-intermediate-version-convert-older-versions-quicken**
 
+For **Quicken 1998–2003** files, Quicken 2013 cannot open them either — use the free Quicken 2004
+(from the same page above) to convert the file first, then open the result in Quicken 2013, and
+finally run this tool.
+
 ## Troubleshooting
 
 - **"Missing required package 'pycryptodome' / 'olefile'"** — run the installer from step 3 (`install-requirements.cmd` on Windows, `install-requirements.sh` on macOS/Linux).
