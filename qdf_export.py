@@ -433,6 +433,10 @@ def _qif_block(out, q, aid, splits, by_acct, secs=None):
         if memo:
             out.write(f"M{memo}\n")
         cl = _qif_catline(q, f["catref"])
+        if f["catref"] == 0 and (p[0x5A] & 0x10) and not (f["flags"] & 1):
+            # Transfer-flagged row with no target handle (some Opening Balance rows): Quicken
+            # writes it as a transfer to the row's own account.
+            cl = f"[{name}]"
         if cl:
             out.write(f"L{cl}\n")
         addr = _address_lines(q, lid)
