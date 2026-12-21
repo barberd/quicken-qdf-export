@@ -85,7 +85,13 @@ The exported files are written into a new folder named after your file (for exam
 
 - `--no-prompt`: never wait for keyboard input, so the tool can run from a script or scheduled
   job. The exit status is 0 on success and 1 on any error. A password-protected file is an error
-  in this mode, because the tool can't ask for the password.
+  in this mode unless the password is supplied with `--password-file` or `QDF_PASSWORD` (below).
+- `--password-file FILE`: for a password-protected file, read the password from the first line of
+  `FILE` instead of asking. The environment variable `QDF_PASSWORD` does the same when no password
+  file is given. There is no option that takes the password directly, because command-line
+  arguments are visible to other users on the machine. If the supplied password is wrong, the tool
+  asks for it as usual, or with `--no-prompt` exits with status 1. Both are ignored for files that
+  have no password.
 - `--qif-spec-splits`: write stock-split quantities as the plain ratio (see below).
 
 ---

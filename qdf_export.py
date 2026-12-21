@@ -20,6 +20,7 @@ qdf_export.py -- read a Quicken QDF data file and export its transactions to QIF
 Drop a .QDF file onto this script (Windows), or run:  python qdf_export.py "My Data.QDF"
 Options:  --no-prompt (never wait for input; exit status 0 = ok, 1 = error)
           --qif-spec-splits (write stock-split ratios as the plain ratio)
+          --password-file FILE (read the password from FILE's first line; or set QDF_PASSWORD)
 
 It decrypts the file (no Quicken needed), reads the accounts and transactions, and writes a
 folder next to the input file containing:
@@ -29,7 +30,8 @@ folder next to the input file containing:
     <account>.ofx         one OFX per account (except investment accounts)
     <account>.csv         one CSV per account
 
-If the file is password-protected, you'll be prompted for the password.
+If the file is password-protected, you'll be prompted for the password (or it is read from
+--password-file / the QDF_PASSWORD environment variable).
 
 Requires Python 3 and two small packages:  pip install pycryptodome olefile
 See README for step-by-step install instructions.
@@ -817,6 +819,21 @@ def convert(q, outdir):
 # =====================================================================================
 #  Main  (drag-and-drop friendly)
 # =====================================================================================
+def _read_password_file(path):
+    """First line of a password file, without the line ending (spaces are kept)."""
+    with open(path, "r", encoding="utf-8-sig", errors="replace", newline="") as f:
+        return f.readline().rstrip("\r\n")
+
+
+def _try_password(inpath, pw):
+    """decrypt_qdf with a password; None if wrong or not usable (the key derivation hashes the
+    password as single-byte text, so characters above U+00FF cannot match)."""
+    try:
+        return decrypt_qdf(inpath, pw)
+    except UnicodeEncodeError:
+        return None
+
+
 def main():
     global SPLIT_RATIO_X10
     args = sys.argv[1:]
@@ -824,12 +841,29 @@ def main():
         SPLIT_RATIO_X10 = False
         args = [a for a in args if a != "--qif-spec-splits"]
     args = [a for a in args if a != "--no-prompt"]   # handled at import time (NO_PROMPT)
+    password_file = None
+    rest = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--password-file" and i + 1 < len(args):
+            password_file = args[i + 1]
+            i += 2
+        elif a.startswith("--password-file="):
+            password_file = a.split("=", 1)[1]
+            i += 1
+        else:
+            rest.append(a)
+            i += 1
+    args = rest
     if len(args) < 1:
         print("Quicken QDF exporter\n")
-        print("Usage:  python qdf_export.py  \"path\\to\\Your Data.QDF\"  [--qif-spec-splits] [--no-prompt]")
+        print("Usage:  python qdf_export.py  \"path\\to\\Your Data.QDF\"  [--qif-spec-splits] [--no-prompt] [--password-file FILE]")
         print("   or:  drag a .QDF file onto this script.")
         print("  --qif-spec-splits  write stock-split ratios as the QIF spec describes (plain ratio)")
-        print("  --no-prompt        never wait for keyboard input; exit status 0 on success, 1 on error\n")
+        print("  --no-prompt        never wait for keyboard input; exit status 0 on success, 1 on error")
+        print("  --password-file F  read the data-file password from the first line of file F")
+        print("                     (or set the QDF_PASSWORD environment variable)\n")
         _pause()
         return 1
 
@@ -848,20 +882,37 @@ def main():
         return 1
     if data is None:
         print("This file appears to be password-protected.")
-        if NO_PROMPT:
-            print("Cannot ask for the password with --no-prompt.")
+        supplied = None
+        if password_file:
+            try:
+                supplied = _read_password_file(password_file)
+            except OSError as e:
+                print(f"Cannot read password file: {e}")
+                _pause()
+                return 1
+        elif os.environ.get("QDF_PASSWORD"):
+            supplied = os.environ["QDF_PASSWORD"]
+        if supplied is not None:
+            data = _try_password(inpath, supplied)
+            if data is None:
+                print("The supplied password is incorrect." if not NO_PROMPT else
+                      "The supplied password is incorrect (cannot ask again with --no-prompt).")
+        if data is None and NO_PROMPT:
+            if supplied is None:
+                print("No password supplied. Use --password-file FILE or set QDF_PASSWORD.")
             return 1
-        import getpass
-        for _ in range(3):
-            pw = getpass.getpass("Enter the Quicken data-file password: ")
-            data = decrypt_qdf(inpath, pw)
-            if data is not None:
-                break
-            print("  Incorrect password, try again.")
         if data is None:
-            print("Could not decrypt the file.")
-            _pause()
-            return 1
+            import getpass
+            for _ in range(3):
+                pw = getpass.getpass("Enter the Quicken data-file password: ")
+                data = _try_password(inpath, pw)
+                if data is not None:
+                    break
+                print("  Incorrect password, try again.")
+            if data is None:
+                print("Could not decrypt the file.")
+                _pause()
+                return 1
 
     q = QDF(data)
     outdir = os.path.join(os.path.dirname(os.path.abspath(inpath)),
