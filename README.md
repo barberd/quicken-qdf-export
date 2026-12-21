@@ -81,12 +81,24 @@ If the file is password-protected, you'll be asked for the password.
 The exported files are written into a new folder named after your file (for example
 `My Quicken Data_export`) right next to the original.
 
+**Options** (optional, after the file name):
+
+- `--no-prompt`: never wait for keyboard input, so the tool can run from a script or scheduled
+  job. The exit status is 0 on success and 1 on any error. A password-protected file is an error
+  in this mode, because the tool can't ask for the password.
+- `--qif-spec-splits`: write stock-split quantities as the plain ratio (see below).
+
 ---
 
 ## What gets exported
 
 For each transaction: date, amount, payee, memo, check number, cleared status, and category (or the
 other account, for transfers). Split transactions are exported with their individual lines.
+
+`all_accounts.qif` starts with the file's tag list, category list (with descriptions, tax-related
+flags and tax lines) and securities list (name, ticker and type), as Quicken's own QIF export does,
+so importers can set these up before the transactions arrive. The per-account QIF files don't
+repeat them. Category budgets, memorized transactions and price history are not exported.
 
 QIF and CSV include each transaction's address lines when it has them (the QIF `A` lines; one
 `address` column in the CSV, with the lines joined by `; `). OFX has no field for them.

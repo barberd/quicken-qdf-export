@@ -18,10 +18,12 @@
 qdf_export.py -- read a Quicken QDF data file and export its transactions to QIF and OFX.
 
 Drop a .QDF file onto this script (Windows), or run:  python qdf_export.py "My Data.QDF"
+Options:  --no-prompt (never wait for input; exit status 0 = ok, 1 = error)
+          --qif-spec-splits (write stock-split ratios as the plain ratio)
 
 It decrypts the file (no Quicken needed), reads the accounts and transactions, and writes a
 folder next to the input file containing:
-    all_accounts.qif      combined QIF with every account
+    all_accounts.qif      combined QIF: tag, category and security lists, then every account
     all_accounts.csv      combined CSV (spreadsheet) with every account
     <account>.qif         one QIF per account
     <account>.ofx         one OFX per account (except investment accounts)
@@ -35,6 +37,15 @@ See README for step-by-step install instructions.
 
 import struct, sys, os, collections, datetime, csv
 
+# --no-prompt: never wait for keyboard input (for scripts); errors exit with a non-zero status.
+NO_PROMPT = "--no-prompt" in sys.argv[1:]
+
+
+def _pause(msg="Press Enter to close..."):
+    if not NO_PROMPT:
+        input(msg)
+
+
 try:
     from Crypto.Cipher import ARC2, AES
 except ImportError:
@@ -43,7 +54,7 @@ except ImportError:
     except ImportError:
         print("\nMissing required package 'pycryptodome'.")
         print("Install it with:  pip install pycryptodome olefile\n")
-        input("Press Enter to close...")
+        _pause()
         sys.exit(1)
 
 import hashlib
@@ -661,6 +672,99 @@ def _csv_rows(q, aid, splits, by_acct, fitid, prices, secs):
             }
 
 
+# --- QIF list sections: tags, categories, securities (written as Quicken does) ---
+def _oneline(t):
+    """Text for a QIF line: no line breaks, no trailing whitespace."""
+    return t.replace("\r", " ").replace("\n", " ").rstrip()
+
+
+def _qif_tags(out, q):
+    """!Type:Tag from the 0x07f tag catalog: name at +0x04, optional description at +0x41."""
+    recs = []
+    for lid, p in sorted(q.records.get(0x7F, {}).items()):
+        name = _oneline(p[4:].split(b"\0")[0].decode("cp1252", "replace"))
+        desc = _oneline(p[0x41:].split(b"\0")[0].decode("cp1252", "replace")) if len(p) > 0x41 else ""
+        if name:
+            recs.append((name, desc))
+    if recs:
+        out.write("!Type:Tag\n")
+        for name, desc in recs:
+            out.write(f"N{name}\n" + (f"D{desc}\n" if desc else "") + "^\n")
+
+
+def _qif_categories(out, q):
+    """!Type:Cat from the 0x080 catalog (handles 0x1000 and up). N name, D description (string ID
+    at +0x2B0), T tax-related (+0x2A9 mask 0x20), R tax-line reference (+0x2AD >> 4, written when
+    above 1), I income / E expense (low nibble of +0x04). Hidden and internal "_" categories are
+    listed; the ':ZZZZZ' placeholder sub-categories are not. Budget (B) lines are not written."""
+    recs = []
+    for lid, p in sorted(q.records.get(0x80, {}).items()):
+        if lid < 0x1000 or len(p) < 0x2B4:
+            continue
+        kind = p[4] & 0x0F
+        if kind not in (0, 1):
+            continue
+        name = p[5:].split(b"\0")[0].decode("cp1252", "replace")
+        if not name or name.endswith(":ZZZZZ"):
+            continue
+        did = struct.unpack_from("<I", p, 0x2B0)[0]
+        desc = _oneline(_s(q, did)) if did != 0xFFFFFFFF else ""
+        recs.append((name, desc, bool(p[0x2A9] & 0x20), struct.unpack_from("<H", p, 0x2AD)[0] >> 4, kind))
+    # Quicken's order: income, then expense; names starting "_" last in each group; otherwise
+    # case-insensitive by name parts, so a parent precedes its sub-categories.
+    recs.sort(key=lambda r: (r[4] != 0, r[0].startswith("_"), tuple(x.lower() for x in r[0].split(":"))))
+    if recs:
+        out.write("!Type:Cat\n")
+        for name, desc, tax, ref, kind in recs:
+            out.write(f"N{_oneline(name)}\n")
+            if desc:
+                out.write(f"D{desc}\n")
+            if tax:
+                out.write("T\n")
+            if ref > 1:
+                out.write(f"R{ref}\n")
+            out.write("I\n" if kind == 0 else "E\n")
+            out.write("^\n")
+
+
+def _type_table(q):
+    """Investment-type names from the file header record (0x001, on a kind-6 page outside the
+    leaf chains): 32 entries of 6 bytes (string ID, flags, type code) at body +0x36. Index n of a
+    security's +0xB3 is entry n (1-based)."""
+    for n in range(1, q.npg):
+        p = q.pg(n)
+        if struct.unpack_from("<H", p, 0x24)[0] != 6:
+            continue
+        o = 0x30
+        while o + 8 <= len(p):
+            kind, size = struct.unpack_from("<HH", p, o)
+            if kind == 0 and size == 0:
+                break
+            if kind & 0x8000 and (kind & 0x7FFF) == 1 and size >= 0x36 + 6 * 32:
+                body = p[o + 8:o + 8 + size]
+                return [_s(q, struct.unpack_from("<I", body, 0x36 + 6 * k)[0])
+                        for k in range(32)]
+            o += (8 + size + 7) & ~7
+    return []
+
+
+def _qif_securities(out, q):
+    """!Type:Security per 0x0f2 security, sorted by name: N name, S ticker, T type name."""
+    types = _type_table(q)
+    recs = []
+    for lid, p in q.records.get(0xF2, {}).items():
+        name = _oneline(p[4:].split(b"\0")[0].decode("cp1252", "replace"))
+        ticker = _oneline(p[0x91:].split(b"\0")[0].decode("cp1252", "replace")) if len(p) > 0x92 else ""
+        idx = p[0xB3] if len(p) > 0xB3 else 0
+        tname = types[idx - 1] if 1 <= idx <= len(types) else ""
+        tname = "".join(c for c in tname if c.isprintable()).strip()   # some names carry stray bytes
+        if name:
+            recs.append((name, ticker, tname))
+    for name, ticker, tname in sorted(recs, key=lambda r: r[0].lower()):
+        out.write("!Type:Security\n" + f"N{name}\n" + (f"S{ticker}\n" if ticker else "")
+                  + (f"T{tname}\n" if tname else "") + "^\n")
+
+
 def convert(q, outdir):
     os.makedirs(outdir, exist_ok=True)
     splits, by_acct = _collect(q)
@@ -672,10 +776,13 @@ def convert(q, outdir):
     txtotal = sum(len(by_acct[a]) for a in accts)
 
     with open(os.path.join(outdir, "all_accounts.qif"), "w", encoding="cp1252", errors="replace") as out:
+        _qif_tags(out, q)
+        _qif_categories(out, q)
         out.write("!Account\n")
         for aid, (kind, name) in sorted(q.accts.items()):
             if kind in ACCOUNT_KINDS:
                 out.write(f"N{name}\nT{KIND_QIF.get(kind, 'Bank')}\n^\n")
+        _qif_securities(out, q)
         for aid in accts:
             _qif_block(out, q, aid, splits, by_acct)
 
@@ -716,29 +823,35 @@ def main():
     if "--qif-spec-splits" in args:          # write stock-split ratios per the QIF spec (plain ratio)
         SPLIT_RATIO_X10 = False
         args = [a for a in args if a != "--qif-spec-splits"]
+    args = [a for a in args if a != "--no-prompt"]   # handled at import time (NO_PROMPT)
     if len(args) < 1:
         print("Quicken QDF exporter\n")
-        print("Usage:  python qdf_export.py  \"path\\to\\Your Data.QDF\"  [--qif-spec-splits]")
-        print("   or:  drag a .QDF file onto this script.\n")
-        input("Press Enter to close...")
-        return
+        print("Usage:  python qdf_export.py  \"path\\to\\Your Data.QDF\"  [--qif-spec-splits] [--no-prompt]")
+        print("   or:  drag a .QDF file onto this script.")
+        print("  --qif-spec-splits  write stock-split ratios as the QIF spec describes (plain ratio)")
+        print("  --no-prompt        never wait for keyboard input; exit status 0 on success, 1 on error\n")
+        _pause()
+        return 1
 
     inpath = args[0]
     if not os.path.isfile(inpath):
         print(f"File not found: {inpath}")
-        input("Press Enter to close...")
-        return
+        _pause()
+        return 1
 
     # try no-password first; if that fails, ask for a password
     try:
         data = decrypt_qdf(inpath)
     except SystemExit as e:
         print(e)
-        input("Press Enter to close...")
-        return
+        _pause()
+        return 1
     if data is None:
-        import getpass
         print("This file appears to be password-protected.")
+        if NO_PROMPT:
+            print("Cannot ask for the password with --no-prompt.")
+            return 1
+        import getpass
         for _ in range(3):
             pw = getpass.getpass("Enter the Quicken data-file password: ")
             data = decrypt_qdf(inpath, pw)
@@ -747,8 +860,8 @@ def main():
             print("  Incorrect password, try again.")
         if data is None:
             print("Could not decrypt the file.")
-            input("Press Enter to close...")
-            return
+            _pause()
+            return 1
 
     q = QDF(data)
     outdir = os.path.join(os.path.dirname(os.path.abspath(inpath)),
@@ -766,8 +879,9 @@ def main():
         print("  registered security ID (CUSIP) that Quicken files do not contain, so they cannot")
         print("  be written as valid investment OFX.")
     print()
-    input("Done. Press Enter to close...")
+    _pause("Done. Press Enter to close...")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
