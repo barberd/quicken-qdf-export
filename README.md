@@ -3,6 +3,8 @@
 Export and convert the transactions from a **Quicken `.QDF` data file** into **QIF**, **OFX**, and **CSV**,
 without needing Quicken installed. Works on Windows, macOS, and Linux.
 
+If you find this utility useful, starring the repo helps other people find it.
+
 It reads the Quicken file directly (decrypting it, including password-protected files), then writes a
 folder of exportable files:
 
