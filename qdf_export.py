@@ -212,6 +212,15 @@ def _s(q, ref):
     return q.strings.get(ref, "") if ref else ""
 
 
+def _register_order(t):
+    """Sort key for an (lid, record) pair, in Quicken's register order: date, then the signed
+    sort key at +0x0A (deposit 333 before payment 666, Opening Balance 0, StkSplit -1), then
+    the register reference."""
+    p = t[1]
+    return (struct.unpack_from("<H", p, 0x08)[0], p[0x07], p[0x06],
+            struct.unpack_from("<i", p, 0x0A)[0], struct.unpack_from("<I", p, 0)[0])
+
+
 def _collect(q):
     # Gather split lines across all 0x0b3 fragments for a register reference. A split with more
     # than 10 lines spans several records that share the register ref and differ by sequence
@@ -409,7 +418,7 @@ def _qif_block(out, q, aid, splits, by_acct, secs=None):
     if qtype == "Cat":
         qtype = "Bank"
     out.write(f"!Account\nN{name}\nT{qtype}\n^\n!Type:{qtype}\n")
-    for lid, p in sorted(by_acct[aid], key=lambda t: (t[1][0x08], t[1][0x07], t[1][0x06])):
+    for lid, p in sorted(by_acct[aid], key=_register_order):
         f = _tf(p)
         out.write(f"D{f['month']:d}/{f['day']:d}/{f['year']:d}\n")
         out.write(f"T{f['amount']/100:.2f}\n")
@@ -451,7 +460,7 @@ def _qif_invest_block(out, q, aid, by_acct, secs, prices):
     for p2 in q.records.get(0xF7, {}).values():
         if len(p2) >= 0x06:
             ref2acct[struct.unpack_from("<I", p2, 0)[0]] = struct.unpack_from("<H", p2, 0x04)[0]
-    for lid, p in sorted(by_acct[aid], key=lambda t: (t[1][0x08], t[1][0x07], t[1][0x06])):
+    for lid, p in sorted(by_acct[aid], key=_register_order):
         f = _tf(p)
         inv = _tf_inv(p)
         act = inv["action"]
@@ -542,7 +551,7 @@ def _ofx_file(path, q, aid, by_acct, fitid, now):
     stmtrs = "CCSTMTRS" if is_cc else "STMTRS"
     acctfrom = "CCACCTFROM" if is_cc else "BANKACCTFROM"
     msg = "CREDITCARDMSGSRSV1" if is_cc else "BANKMSGSRSV1"
-    txns = sorted(by_acct[aid], key=lambda t: (t[1][0x08], t[1][0x07], t[1][0x06]))
+    txns = sorted(by_acct[aid], key=_register_order)
     with open(path, "w", newline="", encoding="ascii", errors="ignore") as out:
         w = lambda s: out.write(s + "\r\n")
         for h in ("OFXHEADER:100", "DATA:OFXSGML", "VERSION:102", "SECURITY:NONE",
@@ -595,7 +604,7 @@ def _csv_rows(q, aid, splits, by_acct, fitid, prices, secs):
     """Yield one dict per transaction (and per split line) for CSV output."""
     acct_name = q.accts[aid][1]
     is_inv = (q.accts[aid][0] == 8)
-    for lid, p in sorted(by_acct[aid], key=lambda t: (t[1][0x08], t[1][0x07], t[1][0x06])):
+    for lid, p in sorted(by_acct[aid], key=_register_order):
         f = _tf(p)
         cl = _qif_catline(q, f["catref"]) or ""
         cleared = ""
