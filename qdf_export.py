@@ -208,6 +208,11 @@ KIND_OFX = {3: ("CHECKING", False), 4: ("CREDITCARD", True), 5: ("CHECKING", Fal
 ACCOUNT_KINDS = {3, 4, 5, 6, 7}
 
 
+def _sq(q, ref):
+    """String for a QIF line: Quicken strips trailing whitespace from every QIF field."""
+    return _s(q, ref).rstrip()
+
+
 def _s(q, ref):
     return q.strings.get(ref, "") if ref else ""
 
@@ -395,7 +400,7 @@ def _address_lines(q, lid):
     out = []
     for o in range(0x14, 0x28, 4):
         v = struct.unpack_from("<I", p, o)[0] if p and len(p) >= o + 4 else 0
-        out.append(_s(q, v) if v != 0xFFFFFFFF else "")
+        out.append(_sq(q, v) if v != 0xFFFFFFFF else "")
     return [a.replace("\r", " ").replace("\n", " ") for a in out]
 
 
@@ -426,10 +431,10 @@ def _qif_block(out, q, aid, splits, by_acct, secs=None):
             out.write(f"N{f['num']}\n")
         if f["flags"] & 0x1C:
             out.write("CX\n" if (f["flags"] >> 0x17) & 1 else "C*\n")
-        pay = _s(q, f["payee_ref"])
+        pay = _sq(q, f["payee_ref"])
         if pay:
             out.write(f"P{pay}\n")
-        memo = _s(q, f["memo_ref"])
+        memo = _sq(q, f["memo_ref"])
         if memo:
             out.write(f"M{memo}\n")
         cl = _qif_catline(q, f["catref"])
@@ -446,7 +451,7 @@ def _qif_block(out, q, aid, splits, by_acct, secs=None):
         for s_cat, s_memo, s_amt in splits.get(lid, []):
             scl = _qif_catline(q, s_cat)
             out.write(f"S{scl if scl else ''}\n")
-            sm = _s(q, s_memo)
+            sm = _sq(q, s_memo)
             if sm:
                 out.write(f"E{sm}\n")
             out.write(f"${s_amt/100:.2f}\n")
@@ -489,10 +494,10 @@ def _qif_invest_block(out, q, aid, by_acct, secs, prices):
         comm = _inv_commission(p)
         if comm:
             out.write(f"O{comm/100:.2f}\n")
-        pay = _s(q, f["payee_ref"])
+        pay = _sq(q, f["payee_ref"])
         if pay and qif_act != "Cash":      # Cash rows carry no payee
             out.write(f"P{pay}\n")
-        memo = _s(q, f["memo_ref"])
+        memo = _sq(q, f["memo_ref"])
         if memo:
             out.write(f"M{memo}\n")
         # Transfer line: the other account comes from the category handle (0x4E) when it names an
