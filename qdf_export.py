@@ -588,7 +588,7 @@ def _ofx_file(path, q, aid, by_acct, fitid, now):
 
 
 CSV_COLUMNS = ["account", "date", "amount", "payee", "memo", "check_num", "category",
-               "cleared", "action", "security", "quantity", "price", "fitid"]
+               "cleared", "action", "security", "quantity", "price", "fitid", "address"]
 
 
 def _csv_rows(q, aid, splits, by_acct, fitid, prices, secs):
@@ -612,6 +612,7 @@ def _csv_rows(q, aid, splits, by_acct, fitid, prices, secs):
             "cleared": cleared,
             "action": "", "security": "", "quantity": "", "price": "",
             "fitid": fitid.get(lid, str(lid)),
+            "address": "" if is_inv else "; ".join(a for a in _address_lines(q, lid) if a),
         }
         if is_inv:
             inv = _tf_inv(p)
@@ -638,7 +639,7 @@ def _csv_rows(q, aid, splits, by_acct, fitid, prices, secs):
                 "category": scl,
                 "cleared": "",
                 "action": "split", "security": "", "quantity": "", "price": "",
-                "fitid": "",
+                "fitid": "", "address": "",
             }
 
 

@@ -88,6 +88,9 @@ The exported files are written into a new folder named after your file (for exam
 For each transaction: date, amount, payee, memo, check number, cleared status, and category (or the
 other account, for transfers). Split transactions are exported with their individual lines.
 
+QIF and CSV include each transaction's address lines when it has them (the QIF `A` lines; one
+`address` column in the CSV, with the lines joined by `; `). OFX has no field for them.
+
 OFX files include a transaction ID (`FITID`) for each entry — the bank's own ID when the transaction
 was originally downloaded from a bank, otherwise a stable ID derived from the Quicken record — so
 re-importing into another program can avoid creating duplicates.
