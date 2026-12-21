@@ -378,6 +378,18 @@ def _safe(name):
     return (keep or "account").replace(" ", "_")
 
 
+def _address_lines(q, lid):
+    """Five address lines for a register row, from its 0x0f8 companion body.
+    The body holds string IDs at +0x14, +0x18, +0x1C, +0x20, +0x24 (0 / 0xFFFFFFFF = empty).
+    Stored per transaction, not per payee."""
+    p = q.records.get(0xF8, {}).get(lid)
+    out = []
+    for o in range(0x14, 0x28, 4):
+        v = struct.unpack_from("<I", p, o)[0] if p and len(p) >= o + 4 else 0
+        out.append(_s(q, v) if v != 0xFFFFFFFF else "")
+    return [a.replace("\r", " ").replace("\n", " ") for a in out]
+
+
 def _qif_catline(q, catref):
     ent = q.accts.get(catref)
     if not ent:
@@ -414,6 +426,10 @@ def _qif_block(out, q, aid, splits, by_acct, secs=None):
         cl = _qif_catline(q, f["catref"])
         if cl:
             out.write(f"L{cl}\n")
+        addr = _address_lines(q, lid)
+        if any(addr):                      # Quicken writes all five A lines when any is set
+            for a in addr:
+                out.write(f"A{a}\n")
         for s_cat, s_memo, s_amt in splits.get(lid, []):
             scl = _qif_catline(q, s_cat)
             out.write(f"S{scl if scl else ''}\n")
