@@ -24,7 +24,7 @@ Options:  --no-prompt (never wait for input; exit status 0 = ok, 1 = error)
 
 It decrypts the file (no Quicken needed), reads the accounts and transactions, and writes a
 folder next to the input file containing:
-    all_accounts.qif      combined QIF: tag, category and security lists, then every account
+    all_accounts.qif      combined QIF: tag, category and security lists, every account, prices
     all_accounts.csv      combined CSV (spreadsheet) with every account
     <account>.qif         one QIF per account
     <account>.ofx         one OFX per account (except investment accounts)
@@ -119,6 +119,16 @@ def _read_qdf_stream(path):
     except ImportError:
         raise SystemExit("Missing required package 'olefile'.  Install:  pip install olefile")
     return olefile.OleFileIO(path).openstream(".QDF").read()
+
+
+def read_qph_stream(path):
+    """The .QPH (price history) stream of a data file, or None if there is none."""
+    try:
+        import olefile
+        ole = olefile.OleFileIO(path)
+        return ole.openstream(".QPH").read() if ole.exists(".QPH") else None
+    except Exception:
+        return None
 
 
 def decrypt_qdf(path, password=None):
@@ -767,7 +777,99 @@ def _qif_securities(out, q):
                   + (f"T{tname}\n" if tname else "") + "^\n")
 
 
-def convert(q, outdir):
+# --- QIF price list (!Type:Prices) from the .QPH stream ---
+def _qph_series(d):
+    """Parse a .QPH stream into [(kind, key, [((year, month, day), close, mask), ...])], where
+    close is an exact Fraction (0 when the row has no close).
+    Linked lists, followed by offset (see docs/securities.md in quicken-qdf-format): a 32-byte
+    prefix, 51-byte series records, 54-byte quote rows. Kind 1 series are keyed by ticker, kind 2
+    by security reference. Split rows (row kind 1) and unreadable chains are skipped."""
+    from fractions import Fraction
+    if not d or len(d) < 32 or struct.unpack_from("<I", d, 0)[0] != 4:
+        return []
+    out, seen_s = [], set()
+    o = struct.unpack_from("<I", d, 4)[0]
+    while o and o + 51 <= len(d) and o not in seen_s:
+        seen_s.add(o)
+        nxt, kind = struct.unpack_from("<II", d, o)
+        key = (d[o + 8:o + 8 + 39].split(b"\0")[0].decode("cp1252", "replace") if kind == 1
+               else struct.unpack_from("<H", d, o + 0x2D)[0])
+        rows, seen_r = [], set()
+        r = struct.unpack_from("<I", d, o + 0x2F)[0]
+        while r and r + 54 <= len(d) and r not in seen_r:
+            seen_r.add(r)
+            nr, dt, _ptype, rkind, mask = struct.unpack_from("<IIIIH", d, r)
+            if rkind == 0:
+                day, mon, yr = dt & 0xFF, (dt >> 8) & 0xFF, (dt >> 16) & 0xFFFF
+                lo, hi = struct.unpack_from("<II", d, r + 0x12)
+                close = Fraction(lo) + Fraction(hi - 0x80000000, 10 ** 8) if (mask & 1) and hi >= 0x80000000 else Fraction(0)
+                rows.append(((yr + 1900, mon, day), close, mask))
+            r = nr
+        out.append((kind, key, rows))
+        o = nxt
+    return out
+
+
+_QPH_MASK_RANK = {1: 0, 3: 1, 7: 2, 15: 2, 9: 3}     # which of several same-day rows to keep
+
+
+def _qph_best_by_date(rows):
+    best = {}
+    for date, close, mask in rows:                       # chain order; first wins on a tie
+        rank = _QPH_MASK_RANK.get(mask, 4)
+        if date not in best or rank < best[date][0]:
+            best[date] = (rank, close)
+    return {k: v[1] for k, v in best.items()}
+
+
+def _qif_price(v):
+    """Price text as Quicken writes it: empty for 0, a whole number plain, halves and quarters as
+    'N a/b', otherwise two decimals, or the exact digits when there are more than two."""
+    if v == 0:
+        return ""
+    w = int(v)
+    f = v - w
+    if f == 0:
+        return str(w)
+    if f.denominator in (2, 4):
+        return f"{w} {f.numerator}/{f.denominator}"
+    txt = f"{float(v):.8f}".rstrip("0")
+    decimals = len(txt.split(".")[1])
+    return f"{float(v):.{max(decimals, 2)}f}"
+
+
+def _qif_price_date(y, m, d):
+    return f"{m:2d}/{d:2d}{chr(39) if y >= 2000 else '/'}{y % 100:2d}"
+
+
+def _qif_prices(out, q, qph):
+    """!Type:Prices rows: for each security that has a ticker (sorted by name, as in the security
+    list), its ticker series plus its security-reference series, by date; the ticker wins when
+    both have a quote for a date. Rows with no price are written with an empty price."""
+    series = _qph_series(qph)
+    if not series:
+        return
+    by_ticker = collections.defaultdict(list)
+    by_ref = collections.defaultdict(list)
+    for kind, key, rows in series:
+        (by_ticker if kind == 1 else by_ref)[key].append(rows)
+    secs = []
+    for lid, p in q.records.get(0xF2, {}).items():
+        name = p[4:].split(b"\0")[0].decode("cp1252", "replace")
+        ticker = p[0x91:].split(b"\0")[0].decode("cp1252", "replace") if len(p) > 0x92 else ""
+        if ticker:
+            secs.append((name, ticker, lid))
+    for name, ticker, lid in sorted(secs, key=lambda s: s[0].lower()):
+        merged = {}
+        for rows in by_ref.get(lid, []):
+            merged.update(_qph_best_by_date(rows))
+        for rows in by_ticker.get(ticker, []):
+            merged.update(_qph_best_by_date(rows))
+        for date in sorted(merged):
+            out.write(f'!Type:Prices\n"{ticker}",{_qif_price(merged[date])},"{_qif_price_date(*date)}"\n^\n')
+
+
+def convert(q, outdir, qph=None):
     os.makedirs(outdir, exist_ok=True)
     splits, by_acct = _collect(q)
     fitid = _fitid_map(q)
@@ -787,6 +889,7 @@ def convert(q, outdir):
         _qif_securities(out, q)
         for aid in accts:
             _qif_block(out, q, aid, splits, by_acct)
+        _qif_prices(out, q, qph)
 
     # combined CSV (every account; 'account' column distinguishes them)
     with open(os.path.join(outdir, "all_accounts.csv"), "w", newline="", encoding="utf-8-sig") as cf:
@@ -917,7 +1020,7 @@ def main():
     q = QDF(data)
     outdir = os.path.join(os.path.dirname(os.path.abspath(inpath)),
                           os.path.splitext(os.path.basename(inpath))[0] + "_export")
-    naccts, ntx, names = convert(q, outdir)
+    naccts, ntx, names = convert(q, outdir, read_qph_stream(inpath))
     print(f"\nExported {ntx} transactions from {naccts} account(s) to:\n  {outdir}\n")
     print("  all_accounts.qif / all_accounts.csv  (combined)")
     for stem, n, is_inv in names:

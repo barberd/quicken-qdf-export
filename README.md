@@ -103,8 +103,9 @@ other account, for transfers). Split transactions are exported with their indivi
 
 `all_accounts.qif` starts with the file's tag list, category list (with descriptions, tax-related
 flags and tax lines) and securities list (name, ticker and type), as Quicken's own QIF export does,
-so importers can set these up before the transactions arrive. The per-account QIF files don't
-repeat them. Category budgets, memorized transactions and price history are not exported.
+so importers can set these up before the transactions arrive. It ends with the price history of
+every security that has a ticker symbol, one price per date. The per-account QIF files don't
+repeat any of this. Category budgets and memorized transactions are not exported.
 
 QIF and CSV include each transaction's address lines when it has them (the QIF `A` lines; one
 `address` column in the CSV, with the lines joined by `; `). OFX has no field for them.
