@@ -869,6 +869,31 @@ def _qif_prices(out, q, qph):
             out.write(f'!Type:Prices\n"{ticker}",{_qif_price(merged[date])},"{_qif_price_date(*date)}"\n^\n')
 
 
+def _qif_account_list(out, q):
+    """The !Account list at the top of all_accounts.qif: every account, investment accounts
+    included, as N name, T type (standard QIF names), D description (0x080 +0x2B0 string ID) and,
+    for credit cards with a limit, L credit limit (0x0a3 +0x36, cents)."""
+    a3 = {}
+    for p in q.records.get(0xA3, {}).values():
+        if len(p) >= 0x3E:
+            a3[struct.unpack_from("<H", p, 4)[0]] = p
+    # Quicken lists accounts by type (bank, card, asset, liability, investment), then by name
+    for aid, (kind, name) in sorted(q.accts.items(), key=lambda kv: (kv[1][0], kv[1][1].lower())):
+        if kind not in ACCOUNT_KINDS and kind != 8:
+            continue
+        out.write(f"N{name}\nT{'Invst' if kind == 8 else KIND_QIF.get(kind, 'Bank')}\n")
+        cat = q.records.get(0x80, {}).get(aid)
+        did = struct.unpack_from("<I", cat, 0x2B0)[0] if cat and len(cat) >= 0x2B4 else 0
+        desc = _oneline(_s(q, did)) if did != 0xFFFFFFFF else ""
+        if desc:
+            out.write(f"D{desc}\n")
+        if kind == 4 and aid in a3:
+            limit = struct.unpack_from("<q", a3[aid], 0x36)[0]
+            if limit > 0:
+                out.write(f"L{limit / 100:,.2f}\n")
+        out.write("^\n")
+
+
 def convert(q, outdir, qph=None):
     os.makedirs(outdir, exist_ok=True)
     splits, by_acct = _collect(q)
@@ -883,9 +908,7 @@ def convert(q, outdir, qph=None):
         _qif_tags(out, q)
         _qif_categories(out, q)
         out.write("!Account\n")
-        for aid, (kind, name) in sorted(q.accts.items()):
-            if kind in ACCOUNT_KINDS:
-                out.write(f"N{name}\nT{KIND_QIF.get(kind, 'Bank')}\n^\n")
+        _qif_account_list(out, q)
         _qif_securities(out, q)
         for aid in accts:
             _qif_block(out, q, aid, splits, by_acct)

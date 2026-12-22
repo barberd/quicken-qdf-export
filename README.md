@@ -102,7 +102,8 @@ For each transaction: date, amount, payee, memo, check number, cleared status, a
 other account, for transfers). Split transactions are exported with their individual lines.
 
 `all_accounts.qif` starts with the file's tag list, category list (with descriptions, tax-related
-flags and tax lines) and securities list (name, ticker and type), as Quicken's own QIF export does,
+flags and tax lines), account list (every account including investment accounts, with credit
+limits and descriptions) and securities list (name, ticker and type), as Quicken's own QIF export does,
 so importers can set these up before the transactions arrive. It ends with the price history of
 every security that has a ticker symbol, one price per date. The per-account QIF files don't
 repeat any of this. Category budgets and memorized transactions are not exported.
